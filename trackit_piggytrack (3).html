@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TrackIt / PiggyTrack</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+    
+    <!-- PWA Setup (Method 3) -->
+    <link rel="manifest" href="./manifest.json">
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW failed', err));
+        });
+      }
+    </script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'], 
+                        kid: ['Nunito', 'sans-serif'], 
+                    },
+                    colors: {
+                        primary: { 50: '#f0f9ff', 100: '#e0f2fe', 300: '#7dd3fc', 500: '#0ea5e9', 600: '#0284c7', 700: '#0369a1' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #f3f4f6; transition: all 0.3s ease; }
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .tab-active { border-bottom-width: 3px; border-color: #0ea5e9; color: #0ea5e9; font-weight: bold;}
+        html.dark .custom-scrollbar::-webkit-scrollbar-thumb { background: #4b5563; }
+        
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+        .calendar-day { aspect-ratio: 1; border-radius: 12px; padding: 4px; display: flex; flex-direction: column; cursor: pointer; transition: transform 0.2s; border: 2px solid transparent;}
+        .calendar-day:hover { transform: scale(1.05); }
+        .calendar-day.active { background-color: white; border-color: #e5e7eb; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        html.dark .calendar-day.active { background-color: #1f2937; border-color: #374151; }
+        
+        body.audience-adult .kid-text { display: none !important; }
+        body.audience-kid .adult-text { display: none !important; }
+        
+        body.audience-kid { font-family: 'Nunito', sans-serif; }
+        body.audience-adult { font-family: 'Inter', sans-serif; }
+
+        #coinGame { background: linear-gradient(to bottom, #87CEEB, #e0f6ff); border-radius: 20px; box-shadow: inset 0 4px 6px rgba(0,0,0,0.1); touch-action: none; }
+        html.dark #coinGame { background: linear-gradient(to bottom, #1e3a8a, #111827); }
+        
+        .badge-pop { animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        @keyframes popIn { 0% { transform: scale(0); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        .pulse-mic { animation: pulseMic 1.5s infinite; }
+        @keyframes pulseMic { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+    </style>
+</head>
+
+<body id="app-body" class="text-gray-800 dark:text-gray-200 h-screen overflow-hidden bg-gray-50 dark:bg-gray-900 transition-colors duration-200 flex">
+
+    <!-- LOCK SCREEN OVERLAY -->
+    <div id="lock-screen" class="fixed inset-0 z-[9999] bg-primary-600 flex flex-col items-center justify-center text-white hidden">
+        <i class="fa-solid fa-lock text-6xl mb-4 animate-bounce"></i>
+        <h2 class="text-3xl font-bold mb-2">App Locked 🔒</h2>
+        <p class="mb-8 text-primary-100">Enter your secret PIN</p>
+        <div class="flex gap-4 mb-8">
+            <input type="password" id="pin-input" maxlength="4" placeholder="••••" class="text-gray-900 text-center text-4xl rounded-2xl p-4 w-40 tracking-[0.5em] shadow-xl outline-none focus:ring-4 focus:ring-primary-300">
+        </div>
+        <button onclick="verifyPin()" class="bg-white text-primary-600 px-8 py-3 rounded-full font-bold text-lg shadow-lg hover:bg-gray-100 transform transition hover:scale-105">Unlock</button>
+    </div>
+
+    <!-- AUTH SCREEN -->
+    <div id="auth-screen" class="fixed inset-0 z-[1000] bg-gray-900 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl w-full max-w-md p-8 shadow-2xl relative overflow-hidden">
+            <div class="text-center mb-8">
+                <div class="app-brand-title inline-flex items-center gap-2 mb-2">
+                    <i class="fa-solid fa-piggy-bank text-5xl text-primary-500"></i>
+                </div>
+                <h2 class="text-3xl font-extrabold text-gray-800 tracking-tight">Finance Login</h2>
+                <p class="text-gray-500 font-bold mt-2" id="auth-subtitle">Login to your account</p>
+            </div>
+            
+            <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
+                <input type="text" id="login-username" required placeholder="Username / Name" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                <input type="password" id="login-password" required placeholder="Password" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                <button type="submit" class="w-full py-4 bg-primary-500 hover:bg-primary-600 text-white font-extrabold rounded-xl text-lg shadow-lg">Log In</button>
+                <p class="text-center text-sm font-bold text-gray-500 mt-4"><a href="#" onclick="toggleAuthMode('forgot')" class="text-blue-600 hover:underline">Forgot Password?</a></p>
+                <p class="text-center text-sm font-bold text-gray-500 mt-2">New here? <a href="#" onclick="toggleAuthMode('signup')" class="text-primary-600 hover:underline">Create an Account</a></p>
+            </form>
+
+            <form id="signup-form" onsubmit="handleSignup(event)" class="space-y-4 hidden">
+                <input type="text" id="signup-username" required placeholder="Your Name" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                <input type="password" id="signup-password" required placeholder="Create Password" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                
+                <div class="bg-blue-50 p-3 rounded-xl border border-blue-100">
+                    <p class="text-xs font-bold text-blue-800 mb-2"><i class="fa-solid fa-shield-halved"></i> Security Questions (For Recovery)</p>
+                    <label class="block text-xs font-bold text-gray-700 mb-1">Date of Birth</label>
+                    <input type="date" id="signup-dob" required class="w-full p-3 mb-3 font-bold bg-white rounded-xl border outline-none text-gray-700 focus:ring-2 focus:ring-primary-500">
+                    <input type="text" id="signup-fav" required placeholder="Favorite person?" class="w-full p-3 font-bold bg-white rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                </div>
+
+                <div class="mt-4">
+                    <label class="block text-sm font-bold text-gray-700 mb-2">Profile Type:</label>
+                    <div class="grid grid-cols-2 gap-4">
+                        <label class="flex items-center gap-2 p-3 border rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
+                            <input type="radio" name="audience" value="kid" checked class="text-primary-500 w-5 h-5">
+                            <span class="font-bold text-gray-700">👦👧 Kid</span>
+                        </label>
+                        <label class="flex items-center gap-2 p-3 border rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
+                            <input type="radio" name="audience" value="adult" class="text-primary-500 w-5 h-5">
+                            <span class="font-bold text-gray-700">💼 Job/Adult</span>
+                        </label>
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full py-4 bg-green-500 hover:bg-green-600 text-white font-extrabold rounded-xl text-lg shadow-lg mt-4">Create Account</button>
+                <p class="text-center text-sm font-bold text-gray-500 mt-4">Already have an account? <a href="#" onclick="toggleAuthMode('login')" class="text-primary-600 hover:underline">Log In</a></p>
+            </form>
+
+            <form id="forgot-form" onsubmit="handleForgotPassword(event)" class="space-y-4 hidden">
+                <input type="text" id="forgot-username" required placeholder="Your Username" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none focus:ring-2 focus:ring-primary-500 text-gray-800">
+                <div class="bg-blue-50 p-3 rounded-xl border border-blue-100">
+                    <p class="text-xs font-bold text-blue-800 mb-2">Answer security questions</p>
+                    <input type="date" id="forgot-dob" required class="w-full p-3 mb-3 font-bold bg-white rounded-xl border outline-none text-gray-700">
+                    <input type="text" id="forgot-fav" required placeholder="Favorite person?" class="w-full p-3 font-bold bg-white rounded-xl border outline-none text-gray-800">
+                </div>
+                <input type="password" id="forgot-new-password" required placeholder="New Password" class="w-full p-4 font-bold bg-gray-50 rounded-xl border outline-none text-gray-800">
+                <button type="submit" class="w-full py-4 bg-blue-500 hover:bg-blue-600 text-white font-extrabold rounded-xl text-lg shadow-lg">Reset Password</button>
+                <p class="text-center text-sm font-bold text-gray-500 mt-4">Remembered it? <a href="#" onclick="toggleAuthMode('login')" class="text-primary-600 hover:underline">Log In</a></p>
+            </form>
+        </div>
+    </div>
+
+    <div id="app-content" class="flex flex-col md:flex-row w-full h-full hidden">
+        
+        <!-- Mobile Header -->
+        <header class="md:hidden bg-white dark:bg-gray-800 shadow-sm p-4 flex justify-between items-center z-20 border-b border-gray-100 dark:border-gray-700">
+            <div class="app-brand-title flex items-center gap-2 text-primary-600 dark:text-primary-400 font-extrabold text-2xl tracking-tight"></div>
+            <button id="mobileMenuBtn" class="text-gray-500 dark:text-gray-400 focus:outline-none text-2xl"><i class="fa-solid fa-bars"></i></button>
+        </header>
+
+        <!-- Sidebar Navigation -->
+        <nav id="sidebar" class="bg-white dark:bg-gray-800 w-64 shadow-xl hidden md:flex flex-col h-full absolute md:relative z-30 transition-all duration-300 transform -translate-x-full md:translate-x-0 border-r border-gray-100 dark:border-gray-700">
+            <div class="p-6 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
+                <div class="app-brand-title flex items-center gap-3 text-primary-600 dark:text-primary-400 font-extrabold text-2xl tracking-tight"></div>
+                <button id="closeSidebarBtn" class="md:hidden text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button>
+            </div>
+            
+            <div class="p-4 flex-1 overflow-y-auto custom-scrollbar">
+                <ul class="space-y-2">
+                    <li><a href="#" onclick="switchView('dashboard')" id="nav-dashboard" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 font-bold transition-colors"><i class="fa-solid fa-house w-5 text-lg"></i> Home</a></li>
+                    <li><a href="#" onclick="switchView('add-transaction')" id="nav-add-transaction" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors"><i class="fa-solid fa-plus-circle w-5 text-lg"></i> <span class="kid-text">Add Money</span><span class="adult-text">Add Record</span></a></li>
+                    <li><a href="#" onclick="switchView('calendar')" id="nav-calendar" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors"><i class="fa-solid fa-calendar-days w-5 text-lg"></i> Calendar</a></li>
+                    <li><a href="#" onclick="switchView('history')" id="nav-history" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors"><i class="fa-solid fa-list-ul w-5 text-lg"></i> History</a></li>
+                    <li><a href="#" onclick="switchView('budgets-goals')" id="nav-budgets-goals" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors"><i class="fa-solid fa-star w-5 text-lg text-yellow-500"></i> <span class="kid-text">Goals</span><span class="adult-text">Budgets & Goals</span></a></li>
+                    <li><a href="#" onclick="switchView('trends')" id="nav-trends" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors"><i class="fa-solid fa-chart-line w-5 text-lg text-green-500"></i> Charts</a></li>
+                    <!-- Games Tab (Kid Only) -->
+                    <li class="kid-text"><a href="#" onclick="switchView('games')" id="nav-games" class="nav-link flex items-center gap-3 px-4 py-3 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-700 font-bold transition-colors bg-gradient-to-r hover:from-yellow-100 hover:to-orange-100"><i class="fa-solid fa-gamepad w-5 text-lg text-purple-500 animate-pulse"></i> Play & Earn 🎮</a></li>
+                </ul>
+
+                <p class="text-xs font-bold text-gray-400 uppercase tracking-wider mt-8 mb-4 ml-2">Settings ⚙️</p>
+                <div class="px-4 space-y-4">
+                    <div class="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-1 border border-gray-200 dark:border-gray-700">
+                        <button onclick="setTheme('light')" id="btn-theme-light" class="flex-1 py-1.5 text-sm rounded-md shadow-sm bg-white font-bold text-gray-800">☀️ Light</button>
+                        <button onclick="setTheme('dark')" id="btn-theme-dark" class="flex-1 py-1.5 text-sm rounded-md text-gray-500 font-bold">🌙 Dark</button>
+                    </div>
+                    <select id="currencySelect" onchange="changeCurrency(this.value)" class="block w-full py-2 px-3 text-sm font-bold border-gray-300 rounded-lg border bg-white dark:bg-gray-700 dark:text-white dark:border-gray-600">
+                        <option value="₹">₹ Rupees (INR)</option>
+                        <option value="$">$ Dollars (USD)</option>
+                        <option value="€">€ Euros (EUR)</option>
+                        <option value="£">£ Pounds (GBP)</option>
+                        <option value="¥">¥ Yen (JPY)</option>
+                    </select>
+                    <button onclick="openManageAccountsModal()" class="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-primary-600 bg-primary-50 dark:bg-primary-900/30 dark:text-primary-400 rounded-lg"><i class="fa-solid fa-wallet"></i> Accounts</button>
+                    <button onclick="setupPin()" class="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-red-600 bg-red-50 dark:bg-red-900/30 dark:text-red-400 rounded-lg"><i class="fa-solid fa-lock"></i> Passcode</button>
+                    <button onclick="logoutUser()" class="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-gray-600 bg-gray-100 dark:bg-gray-700 dark:text-gray-300 rounded-lg"><i class="fa-solid fa-arrow-right-from-bracket"></i> Log Out</button>
+                </div>
+            </div>
+        </nav>
+        <div id="sidebarOverlay" class="fixed inset-0 bg-black bg-opacity-50 z-20 hidden md:hidden"></div>
+
+        <main class="flex-1 h-full overflow-y-auto relative w-full transition-colors duration-200">
+            <div class="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
+                <div id="views-container">
+                    
+                    <!-- DASHBOARD VIEW -->
+                    <div id="view-dashboard" class="view-section animate-fade-in">
+                        
+                        <!-- Forecast & Smart Alerts Widget -->
+                        <div id="insights-widget" class="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/30 dark:to-indigo-900/30 border border-blue-100 dark:border-blue-800 rounded-2xl p-4 mb-6 flex items-start gap-4 shadow-sm relative overflow-hidden">
+                            <div class="bg-white dark:bg-gray-800 p-3 rounded-full shadow-sm text-2xl z-10">🤖</div>
+                            <div class="z-10">
+                                <h4 class="font-bold text-gray-800 dark:text-white text-sm">Smart AI Assistant</h4>
+                                <p id="insight-text" class="text-sm font-semibold text-blue-700 dark:text-blue-300">Analyzing your money...</p>
+                                <!-- Forecast Specific (Adult) -->
+                                <p id="forecast-text" class="adult-text text-xs text-gray-600 dark:text-gray-400 font-bold mt-1 bg-white/50 dark:bg-black/30 inline-block px-2 py-1 rounded">Forecasting cash flow...</p>
+                            </div>
+                            <div class="absolute right-0 top-0 opacity-10 text-6xl transform rotate-12">🧠</div>
+                        </div>
+
+                        <!-- Balances Grid -->
+                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                            <!-- Main Balance -->
+                            <div class="col-span-2 lg:col-span-1 bg-gradient-to-br from-primary-500 to-primary-600 rounded-3xl p-6 text-white shadow-lg relative overflow-hidden">
+                                <div class="absolute -right-4 -top-4 text-7xl opacity-20"><i class="fa-solid fa-vault"></i></div>
+                                <p class="text-primary-100 text-sm font-bold mb-1"><span class="kid-text">Total Savings</span><span class="adult-text">Net Worth / Balance</span></p>
+                                <h2 class="text-3xl font-extrabold break-all"><span class="currency-symbol">₹</span><span id="display-balance">0</span></h2>
+                                <div class="mt-4 pt-4 border-t border-white/20">
+                                    <p class="text-xs font-bold text-white"><i class="fa-solid fa-shield-halved"></i> Safe to spend: <span class="currency-symbol">₹</span><span id="display-safe-balance">0</span></p>
+                                </div>
+                            </div>
+
+                            <!-- Total Spent -->
+                            <div class="bg-white dark:bg-gray-800 rounded-3xl p-5 shadow-sm border border-gray-100 dark:border-gray-700 flex flex-col justify-center">
+                                <div class="flex items-center gap-2 mb-2"><div class="bg-red-100 dark:bg-red-900/30 p-2 rounded-xl text-red-500"><i class="fa-solid fa-arrow-trend-down"></i></div><p class="text-gray-500 dark:text-gray-400 font-bold text-xs uppercase"><span class="kid-text">Spent 💸</span><span class="adult-text">Total Expenses</span></p></div>
+                                <h3 class="text-2xl font-extrabold text-gray-800 dark:text-white break-all"><span class="currency-symbol">₹</span><span id="display-total-expense">0</span></h3>
+                            </div>
+
+                            <!-- Owed to Me (Lent / Reimbursements) -->
+                            <div class="bg-white dark:bg-gray-800 rounded-3xl p-5 shadow-sm border border-gray-100 dark:border-gray-700 flex flex-col justify-center">
+                                <div class="flex items-center gap-2 mb-2"><div class="bg-orange-100 dark:bg-orange-900/30 p-2 rounded-xl text-orange-500"><i class="fa-solid fa-hand-holding-dollar"></i></div><p class="text-gray-500 dark:text-gray-400 font-bold text-xs uppercase"><span class="kid-text">Gave to Friends 🤝</span><span class="adult-text">Owed to Me 🤝</span></p></div>
+                                <h3 class="text-2xl font-extrabold text-gray-800 dark:text-white break-all"><span class="currency-symbol">₹</span><span id="display-total-lent">0</span></h3>
+                            </div>
+
+                            <!-- I Owe (Borrowed) -->
+                            <div class="bg-white dark:bg-gray-800 rounded-3xl p-5 shadow-sm border border-gray-100 dark:border-gray-700 flex flex-col justify-center">
+                                <div class="flex items-center gap-2 mb-2"><div class="bg-purple-100 dark:bg-purple-900/30 p-2 rounded-xl text-purple-500"><i class="fa-solid fa-clock-rotate-left"></i></div><p class="text-gray-500 dark:text-gray-400 font-bold text-xs uppercase"><span class="kid-text">I Owe Friends 🥺</span><span class="adult-text">Total Debt 🥺</span></p></div>
+                                <h3 class="text-2xl font-extrabold text-gray-800 dark:text-white break-all"><span class="currency-symbol">₹</span><span id="display-total-borrowed">0</span></h3>
+                            </div>
+                        </div>
+                        
+                        <!-- Badges/Trophy Case (KID ONLY) -->
+                        <div class="kid-text mb-6">
+                            <h3 class="text-lg font-bold text-gray-800 dark:text-white mb-3">Trophy Case 🏆</h3>
+                            <div id="trophy-case" class="flex gap-4 overflow-x-auto pb-2 custom-scrollbar"></div>
+                        </div>
+                        
+                        <!-- Reimbursements (ADULT ONLY) -->
+                        <div class="adult-text mb-6 hidden" id="reimbursement-container">
+                            <h3 class="text-lg font-bold text-gray-800 dark:text-white mb-3">Company Reimbursements 🏢</h3>
+                            <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-2xl p-4 flex justify-between items-center">
+                                <div><p class="text-sm font-bold text-blue-800 dark:text-blue-300">Pending Claims</p><h4 class="text-2xl font-extrabold text-blue-600 dark:text-blue-400"><span class="currency-symbol">₹</span><span id="display-reimbursable">0</span></h4></div>
+                                <button onclick="switchView('history')" class="bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 px-4 py-2 rounded-xl font-bold shadow-sm hover:shadow border dark:border-gray-700">View All</button>
+                            </div>
+                        </div>
+
+                        <!-- Accounts -->
+                        <div class="mb-8">
+                            <h3 class="text-lg font-bold text-gray-800 dark:text-white mb-4"><span class="kid-text">My Places 🏦</span><span class="adult-text">Accounts 🏦</span></h3>
+                            <div id="accounts-widget" class="flex gap-4 overflow-x-auto pb-2 custom-scrollbar"></div>
+                        </div>
+
+                        <!-- Chart & Recent Activity -->
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            <div class="lg:col-span-2 bg-white dark:bg-gray-800 rounded-3xl p-6 shadow-sm border border-gray-100 dark:border-gray-700">
+                                <h3 class="text-lg font-bold text-gray-800 dark:text-white mb-4">Expense Distribution</h3>
+                                <div class="h-64 w-full relative">
+                                    <canvas id="expenseChart"></canvas>
+                                    <div id="noChartDataMsg" class="absolute inset-0 flex items-center justify-center text-gray-400 font-bold hidden">No spending yet!</div>
+                                </div>
+                            </div>
+                            <div class="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700 flex flex-col h-[350px]">
+                                <div class="flex justify-between items-center mb-4">
+                                    <h3 class="text-lg font-bold text-gray-800 dark:text-white">Recent Activity</h3>
+                                    <button onclick="switchView('history')" class="text-sm font-bold text-primary-500">See All</button>
+                                </div>
+                                <div id="recent-activity-list" class="flex-1 overflow-y-auto custom-scrollbar space-y-3 pr-2"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- GAMES VIEW (Kid Only) -->
+                    <div id="view-games" class="view-section hidden animate-fade-in h-full flex flex-col">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-extrabold text-gray-900 dark:text-white">Play & Earn 🎮</h1>
+                            <div class="bg-yellow-100 text-yellow-800 px-4 py-2 rounded-xl font-bold">High Score: <span id="game-highscore">0</span></div>
+                        </div>
+                        <div class="bg-white dark:bg-gray-800 p-4 sm:p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700 flex-1 flex flex-col items-center">
+                            <p class="text-gray-500 dark:text-gray-400 font-bold mb-4 text-center">Catch the falling coins in your piggy bank! Use arrow keys or touch the sides.</p>
+                            
+                            <div class="relative w-full max-w-md aspect-[3/4]">
+                                <canvas id="coinGame" width="300" height="400" class="w-full h-full"></canvas>
+                                <!-- Game Overlay -->
+                                <div id="game-overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/40 rounded-2xl">
+                                    <button onclick="startGame()" class="bg-yellow-400 hover:bg-yellow-500 text-yellow-900 text-2xl px-8 py-4 rounded-full font-extrabold shadow-xl transform transition hover:scale-110 border-4 border-white">PLAY NOW</button>
+                                </div>
+                                <div id="game-over-overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-red-900/80 rounded-2xl hidden">
+                                    <h2 class="text-4xl font-extrabold text-white mb-2">Game Over!</h2>
+                                    <p class="text-xl text-yellow-300 font-bold mb-6">Score: <span id="game-final-score">0</span></p>
+                                    <button onclick="startGame()" class="bg-white text-red-600 text-xl px-6 py-3 rounded-full font-extrabold shadow-lg">Try Again</button>
+                                </div>
+                            </div>
+                            
+                            <!-- Touch Controls for mobile -->
+                            <div class="flex gap-10 mt-6 w-full max-w-md justify-center md:hidden">
+                                <button id="btn-left" class="bg-gray-200 dark:bg-gray-700 active:bg-gray-300 w-20 h-20 rounded-full text-3xl flex items-center justify-center shadow dark:text-white"><i class="fa-solid fa-arrow-left"></i></button>
+                                <button id="btn-right" class="bg-gray-200 dark:bg-gray-700 active:bg-gray-300 w-20 h-20 rounded-full text-3xl flex items-center justify-center shadow dark:text-white"><i class="fa-solid fa-arrow-right"></i></button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ADD RECORD VIEW -->
+                    <div id="view-add-transaction" class="view-section hidden animate-fade-in">
+                        <h1 class="text-3xl font-extrabold text-gray-900 dark:text-white mb-6">Add New Record 📝</h1>
+                        <div class="bg-white dark:bg-gray-800 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700 overflow-hidden">
+                            <div class="flex border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 flex-wrap overflow-x-auto custom-scrollbar whitespace-nowrap">
+                                <button onclick="switchAddTab('expense')" id="tab-expense" class="flex-1 min-w-[120px] py-4 text-center tab-active transition-colors"><i class="fa-solid fa-cart-shopping mr-1"></i> <span class="kid-text">Spent 💸</span><span class="adult-text">Expense 💸</span></button>
+                                <button onclick="switchAddTab('income')" id="tab-income" class="flex-1 min-w-[120px] py-4 text-center font-bold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"><i class="fa-solid fa-hand-holding-dollar mr-1"></i> <span class="kid-text">Got Money 💰</span><span class="adult-text">Income 💰</span></button>
+                                <button onclick="switchAddTab('lend')" id="tab-lend" class="flex-1 min-w-[120px] py-4 text-center font-bold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"><i class="fa-solid fa-user-group mr-1"></i> <span class="kid-text">Gave 🤝</span><span class="adult-text">Lent 🤝</span></button>
+                                <button onclick="switchAddTab('borrow')" id="tab-borrow" class="flex-1 min-w-[120px] py-4 text-center font-bold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"><i class="fa-solid fa-hand-holding-hand mr-1"></i> Borrowed 🥺</button>
+                                <button onclick="switchAddTab('transfer')" id="tab-transfer" class="flex-1 min-w-[120px] py-4 text-center font-bold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"><i class="fa-solid fa-money-bill-transfer mr-1"></i> Transfer 🔄</button>
+                            </div>
+
+                            <div class="p-6 md:p-8">
+                                <!-- Expense Form -->
+                                <form id="form-expense" onsubmit="handleTransactionSubmit(event, 'expense')">
+                                    <div class="space-y-5">
+                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                            <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">From Account <span class="text-red-500">*</span></label><select id="expense-account" required class="block w-full rounded-xl border-gray-300 dark:border-gray-600 py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:text-white border"></select></div>
+                                            <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Amount <span class="text-red-500">*</span></label>
+                                                <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500"></span>
+                                                <input type="number" id="expense-amount" step="0.01" min="0.01" required class="block w-full rounded-xl py-3 pl-10 pr-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border text-lg dark:text-white" placeholder="0.00"></div>
+                                            </div>
+                                        </div>
+                                        
+                                        <div class="adult-text bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100 dark:border-blue-800">
+                                            <div class="flex items-center gap-2">
+                                                <input type="checkbox" id="expense-reimbursable" class="w-5 h-5 rounded text-primary-500 cursor-pointer">
+                                                <label for="expense-reimbursable" class="font-bold text-blue-800 dark:text-blue-300 cursor-pointer">Company Expense (Reimbursable)? 🏢</label>
+                                            </div>
+                                        </div>
+
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Category <span class="text-red-500">*</span></label><div class="flex gap-2"><select id="expense-category" required class="block w-full rounded-xl border-gray-300 dark:border-gray-600 py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:text-white border"></select><button type="button" onclick="openManageCategories()" class="bg-gray-200 dark:bg-gray-600 px-4 rounded-xl font-bold dark:text-white"><i class="fa-solid fa-pen"></i></button></div></div>
+                                        <div class="grid grid-cols-2 gap-4">
+                                            <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Date</label><input type="date" id="expense-date" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                            <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Time</label><input type="time" id="expense-time" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                        </div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Note & #tags</label><input type="text" id="expense-desc" class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white" placeholder="e.g. Dinner #weekend"></div>
+                                        <div class="flex items-center gap-2"><input type="checkbox" id="expense-recurring" class="w-5 h-5 rounded text-primary-500"><label class="font-bold text-gray-700 dark:text-gray-300">Repeat monthly 🔁</label></div>
+                                        <button type="submit" class="w-full py-4 rounded-xl text-lg font-extrabold text-white bg-red-500 hover:bg-red-600 shadow-lg transform transition hover:-translate-y-1">Save Expense 💸</button>
+                                    </div>
+                                </form>
+
+                                <!-- Income Form -->
+                                <form id="form-income" class="hidden space-y-5" onsubmit="handleTransactionSubmit(event, 'income')">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">To Account</label><select id="inc-account" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></select></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Amount</label>
+                                            <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500"></span><input type="number" id="inc-amount" step="0.01" min="0.01" required class="block w-full rounded-xl py-3 pl-10 pr-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border text-lg dark:text-white" placeholder="0.00"></div></div>
+                                    </div>
+                                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Source / Note</label><input type="text" id="inc-source" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white" placeholder="e.g. Salary, Dad"></div>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Date</label><input type="date" id="inc-date" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Time</label><input type="time" id="inc-time" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                    </div>
+                                    <div class="flex items-center gap-2"><input type="checkbox" id="inc-recurring" class="w-5 h-5 rounded text-primary-500"><label class="font-bold text-gray-700 dark:text-gray-300">Repeat monthly 🔁</label></div>
+                                    <button type="submit" class="w-full py-4 rounded-xl text-lg font-extrabold text-white bg-green-500 hover:bg-green-600 shadow-lg">Save Income 💰</button>
+                                </form>
+
+                                <!-- Lend Form -->
+                                <form id="form-lend" class="hidden space-y-5" onsubmit="handleTransactionSubmit(event, 'lend')">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">From Account</label><select id="lend-account" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></select></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Amount</label>
+                                            <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500"></span><input type="number" id="lend-amount" step="0.01" min="0.01" required class="block w-full rounded-xl py-3 pl-10 pr-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border text-lg dark:text-white"></div></div>
+                                    </div>
+                                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Friend's Name & Note</label><input type="text" id="lend-name" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white" placeholder="e.g. John for lunch"></div>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Date</label><input type="date" id="lend-date" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Time</label><input type="time" id="lend-time" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                    </div>
+                                    <button type="submit" class="w-full py-4 rounded-xl text-lg font-extrabold text-white bg-orange-500 hover:bg-orange-600 shadow-lg">Save Lent Record 🤝</button>
+                                </form>
+
+                                <!-- Borrow Form -->
+                                <form id="form-borrow" class="hidden space-y-5" onsubmit="handleTransactionSubmit(event, 'borrowed')">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">To Account (Where money went)</label><select id="borrow-account" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></select></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Amount</label>
+                                            <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500"></span><input type="number" id="borrow-amount" step="0.01" min="0.01" required class="block w-full rounded-xl py-3 pl-10 pr-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border text-lg dark:text-white"></div></div>
+                                    </div>
+                                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Lender's Name & Note</label><input type="text" id="borrow-name" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Date</label><input type="date" id="borrow-date" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Time</label><input type="time" id="borrow-time" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></div>
+                                    </div>
+                                    <button type="submit" class="w-full py-4 rounded-xl text-lg font-extrabold text-white bg-purple-500 hover:bg-purple-600 shadow-lg">Save Borrowed 🥺</button>
+                                </form>
+
+                                <!-- Transfer Form -->
+                                <form id="form-transfer" class="hidden space-y-5" onsubmit="handleTransactionSubmit(event, 'transfer')">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">From Account</label><select id="transfer-from" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></select></div>
+                                        <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">To Account</label><select id="transfer-to" required class="block w-full rounded-xl py-3 px-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border dark:text-white"></select></div>
+                                    </div>
+                                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Amount</label>
+                                        <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500"></span><input type="number" id="transfer-amount" step="0.01" min="0.01" required class="block w-full rounded-xl py-3 pl-10 pr-4 font-bold bg-gray-50 dark:bg-gray-700 dark:border-gray-600 border text-lg dark:text-white"></div></div>
+                                    <button type="submit" class="w-full py-4 rounded-xl text-lg font-extrabold text-white bg-blue-500 hover:bg-blue-600 shadow-lg">Transfer 🔄</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- HISTORY VIEW -->
+                    <div id="view-history" class="view-section hidden animate-fade-in h-full flex flex-col">
+                        <div class="flex justify-between items-end mb-6 gap-4 flex-wrap">
+                            <h1 class="text-3xl font-extrabold text-gray-900 dark:text-white">History 📜</h1>
+                            <button onclick="exportCSV()" class="bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400 font-bold px-4 py-2 rounded-xl"><i class="fa-solid fa-download"></i> Export CSV</button>
+                        </div>
+                        
+                        <div class="bg-white dark:bg-gray-800 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700 flex-1 flex flex-col min-h-[500px]">
+                            <!-- Filters -->
+                            <div class="p-4 border-b border-gray-100 dark:border-gray-700 flex flex-wrap gap-3 items-center bg-gray-50 dark:bg-gray-900/50 rounded-t-3xl">
+                                <div class="flex-1 min-w-[200px] relative">
+                                    <i class="fa-solid fa-search absolute left-3 top-3 text-gray-400"></i>
+                                    <input type="text" id="search-history" oninput="renderHistoryList()" placeholder="Search names, categories, or #tags..." class="w-full pl-10 pr-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 dark:text-white font-bold outline-none focus:border-primary-500">
+                                </div>
+                                <select id="filter-type" onchange="renderHistoryList()" class="py-2 px-4 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 dark:text-white font-bold">
+                                    <option value="all">All Types</option>
+                                    <option value="expense">Spent</option>
+                                    <option value="income">Income</option>
+                                    <option value="lent">Lent</option>
+                                    <option value="borrowed">Borrowed</option>
+                                    <option value="transfer">Transfers</option>
+                                </select>
+                            </div>
+                            <div id="full-history-list" class="overflow-y-auto flex-1 custom-scrollbar p-4 space-y-3"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- CALENDAR VIEW -->
+                    <div id="view-calendar" class="view-section hidden animate-fade-in h-full flex flex-col">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-extrabold text-gray-900 dark:text-white">Calendar 📅</h1>
+                            <div class="flex gap-4 items-center">
+                                <button onclick="changeMonth(-1)" class="p-2 bg-white dark:bg-gray-700 rounded-full shadow-sm dark:text-white"><i class="fa-solid fa-chevron-left"></i></button>
+                                <h2 id="calendar-month-year" class="text-xl font-bold w-40 text-center dark:text-white">Month</h2>
+                                <button onclick="changeMonth(1)" class="p-2 bg-white dark:bg-gray-700 rounded-full shadow-sm dark:text-white"><i class="fa-solid fa-chevron-right"></i></button>
+                            </div>
+                        </div>
+                        <div class="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm flex-1 border border-gray-100 dark:border-gray-700">
+                            <div class="grid grid-cols-7 mb-2 text-center text-gray-400 dark:text-gray-500 font-bold text-sm">
+                                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+                            </div>
+                            <div id="calendar-grid" class="calendar-grid h-[400px]"></div>
+                        </div>
+                    </div>
+
+                    <!-- BUDGETS & GOALS VIEW -->
+                    <div id="view-budgets-goals" class="view-section hidden animate-fade-in h-full overflow-y-auto">
+                        <h1 class="text-3xl font-extrabold text-gray-900 dark:text-white mb-6">Goals & Budgets ⭐</h1>
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            <div class="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700">
+                                <div class="flex justify-between mb-6">
+                                    <h3 class="font-bold text-gray-800 dark:text-white text-xl">Monthly Budgets</h3>
+                                    <button onclick="openBudgetModal()" class="text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-900/30 px-3 py-1 rounded-lg">+ New Limit</button>
+                                </div>
+                                <div id="budgets-list" class="space-y-6"></div>
+                            </div>
+                            <div class="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-700">
+                                <div class="flex justify-between mb-6">
+                                    <h3 class="font-bold text-gray-800 dark:text-white text-xl">Wishlist Goals</h3>
+                                    <button onclick="openGoalModal()" class="text-yellow-600 dark:text-yellow-400 font-bold bg-yellow-50 dark:bg-yellow-900/30 px-3 py-1 rounded-lg">+ New Wish</button>
+                                </div>
+                                <div id="goals-list" class="space-y-5"></div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- TRENDS VIEW -->
+                    <div id="view-trends" class="view-section hidden animate-fade-in h-full flex flex-col">
+                        <h1 class="text-3xl font-extrabold mb-6 dark:text-white">Money Charts 📈</h1>
+                        <div class="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm flex-1 relative min-h-[400px] border border-gray-100 dark:border-gray-700">
+                            <h3 class="font-bold text-gray-700 dark:text-gray-300 mb-4 text-center">Income vs. Expense (Last 6 Months)</h3>
+                            <canvas id="trendChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Voice & Quick Add Floating Button -->
+    <button onclick="openQuickAddModal()" class="fixed bottom-6 right-6 md:bottom-10 md:right-10 z-40 bg-red-500 hover:bg-red-600 text-white w-16 h-16 rounded-full shadow-2xl flex items-center justify-center text-3xl transform hover:scale-110 border-4 border-white dark:border-gray-800 transition-all"><i class="fa-solid fa-bolt"></i></button>
+
+    <!-- Quick Add Modal (Voice Enabled) -->
+    <div id="quickAddModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-sm p-6 relative">
+            <button onclick="closeModal('quickAddModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button>
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-2xl font-extrabold text-gray-800 dark:text-white">⚡ Quick Spend</h3>
+                <button id="voice-btn" onclick="startVoiceRecognition()" class="bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 w-10 h-10 rounded-full flex items-center justify-center text-xl hover:bg-red-200 transition" title="Tap and speak: 'Spent 500 on Pizza'"><i class="fa-solid fa-microphone"></i></button>
+            </div>
+            <form onsubmit="handleQuickAddSubmit(event)" class="space-y-4">
+                <div class="relative"><span class="absolute inset-y-0 left-0 flex items-center pl-4 font-bold currency-symbol text-gray-500 text-2xl"></span><input type="number" id="quick-amount" step="0.01" min="0.01" required placeholder="0.00" class="w-full text-2xl font-bold p-4 pl-12 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600"></div>
+                <select id="quick-category" required class="w-full font-bold p-4 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600"></select>
+                <select id="quick-account" required class="w-full font-bold p-4 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600"></select>
+                <input type="text" id="quick-desc" placeholder="Note or #tags" class="w-full font-bold p-4 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600">
+                <button type="submit" class="w-full py-4 bg-red-500 text-white font-extrabold rounded-xl text-lg shadow-lg">Save Fast 🚀</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Transaction Modal -->
+    <div id="editTxModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-md p-6 relative overflow-y-auto max-h-[90vh]">
+            <button onclick="closeModal('editTxModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button>
+            <h3 class="text-2xl font-extrabold text-gray-800 dark:text-white mb-4">✏️ Edit Record</h3>
+            <form id="form-edit" onsubmit="saveEditedTx(event)" class="space-y-4">
+                <input type="hidden" id="edit-id">
+                
+                <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">Record Type</label>
+                <select id="edit-type" onchange="toggleEditFields()" class="w-full font-bold p-3 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600">
+                    <option value="expense">Expense 💸</option><option value="income">Income 💰</option>
+                    <option value="lent">Lent 🤝</option><option value="borrowed">Borrowed 🥺</option>
+                    <option value="transfer">Transfer 🔄</option>
+                </select></div>
+                
+                <!-- Dynamic Fields Container -->
+                <div id="edit-dynamic-fields" class="space-y-4"></div>
+                
+                <div class="grid grid-cols-2 gap-4">
+                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">Date</label><input type="date" id="edit-date" required class="w-full font-bold p-3 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600"></div>
+                    <div><label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">Time</label><input type="time" id="edit-time" required class="w-full font-bold p-3 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600"></div>
+                </div>
+                
+                <button type="submit" class="w-full py-4 bg-primary-500 text-white font-extrabold rounded-xl text-lg shadow-lg mt-4">Save Changes</button>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Manage Accounts Modal -->
+    <div id="manageAccountsModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-sm p-6 relative">
+            <button onclick="closeModal('manageAccountsModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button>
+            <h3 class="text-xl font-extrabold text-gray-800 dark:text-white mb-4">🏦 Manage Accounts</h3>
+            <div id="manage-accounts-list" class="space-y-2 mb-4 max-h-60 overflow-y-auto"></div>
+            <form onsubmit="addAccount(event)" class="flex gap-2">
+                <input type="text" id="new-account-name" required placeholder="New Account Name" class="flex-1 font-bold p-3 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600">
+                <button type="submit" class="bg-primary-500 text-white px-4 rounded-xl font-bold"><i class="fa-solid fa-plus"></i></button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manage Categories Modal -->
+    <div id="manageCategoriesModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-sm p-6 relative">
+            <button onclick="closeModal('manageCategoriesModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button>
+            <h3 class="text-xl font-extrabold text-gray-800 dark:text-white mb-4">🏷️ Categories</h3>
+            <div id="manage-categories-list" class="flex flex-wrap gap-2 mb-4 max-h-60 overflow-y-auto"></div>
+            <form onsubmit="addCategory(event)" class="flex gap-2">
+                <input type="text" id="new-category-name" required placeholder="New Category (Add emoji!)" class="flex-1 font-bold p-3 rounded-xl bg-gray-50 dark:bg-gray-700 dark:text-white border dark:border-gray-600">
+                <button type="submit" class="bg-primary-500 text-white px-4 rounded-xl font-bold"><i class="fa-solid fa-plus"></i></button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Generic Modals for Budget & Goals (Simplified UI) -->
+    <div id="budgetModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-sm p-6 relative">
+            <button onclick="closeModal('budgetModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button><h3 class="text-xl font-extrabold mb-4 dark:text-white">Set Budget</h3>
+            <form onsubmit="saveBudget(event)" class="space-y-4"><select id="budget-cat" class="w-full p-3 border rounded-xl dark:bg-gray-700 dark:text-white"></select><input type="number" id="budget-amt" required placeholder="Limit Amount" class="w-full p-3 border rounded-xl dark:bg-gray-700 dark:text-white"><button type="submit" class="w-full py-3 bg-primary-500 text-white rounded-xl font-bold">Save</button></form>
+        </div>
+    </div>
+    <div id="goalModal" class="fixed inset-0 z-[60] hidden flex items-center justify-center p-4 bg-gray-900 bg-opacity-75">
+        <div class="bg-white dark:bg-gray-800 rounded-3xl w-full max-w-sm p-6 relative">
+            <button onclick="closeModal('goalModal')" class="absolute top-4 right-4 text-gray-400 text-xl"><i class="fa-solid fa-times"></i></button><h3 class="text-xl font-extrabold mb-4 dark:text-white">Set Goal</h3>
+            <form onsubmit="saveGoal(event)" class="space-y-4"><input type="text" id="goal-name" required placeholder="What do you want?" class="w-full p-3 border rounded-xl dark:bg-gray-700 dark:text-white"><input type="number" id="goal-target" required placeholder="Target Amount" class="w-full p-3 border rounded-xl dark:bg-gray-700 dark:text-white"><button type="submit" class="w-full py-3 bg-yellow-500 text-white rounded-xl font-bold">Save Wish</button></form>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-4 right-4 z-[99999] transform transition-transform duration-300 translate-y-24 opacity-0 bg-gray-900 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 font-bold border border-gray-700">
+        <i id="toast-icon" class="fa-solid fa-check-circle text-green-400 text-xl"></i><span id="toast-message">Success</span>
+    </div>
+
+    <script>
+        const STORAGE_KEY_PREFIX = 'trackit_v3_';
+        let currentUser = null;
+        let usersDb = JSON.parse(localStorage.getItem('trackit_users') || '{}');
+        
+        // Initial core state
+        let appData = {
+            currency: '₹', theme: 'light', pin: null, balance: 0, safeBalance: 0, audience: 'kid',
+            accounts: [{ id: 'acc_cash', name: 'Cash', type: 'cash', balance: 0 }],
+            categories: ['Food 🍔', 'Toys/Games 🎮', 'Shopping 🛍️', 'Fun 🎉', 'School 📚', 'Other 📦'],
+            transactions: [], budgets: {}, goals: [], recurring: [], badges: []
+        };
+        
+        let expenseChartInstance = null, trendChartInstance = null;
+        let currentCalendarDate = new Date();
+        let editCurrentId = null;
+
+        function init() {
+            if(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+            document.getElementById('app-content').classList.add('hidden');
+            document.getElementById('auth-screen').classList.remove('hidden');
+            
+            // Sidebar Mobile Toggle
+            document.getElementById('mobileMenuBtn').addEventListener('click', () => toggleSidebar(true));
+            document.getElementById('closeSidebarBtn').addEventListener('click', () => toggleSidebar(false));
+            document.getElementById('sidebarOverlay').addEventListener('click', () => toggleSidebar(false));
+        }
+        
+        function toggleSidebar(show) {
+            const sidebar = document.getElementById('sidebar');
+            const overlay = document.getElementById('sidebarOverlay');
+            if (show) { sidebar.classList.remove('-translate-x-full'); overlay.classList.remove('hidden'); } 
+            else { sidebar.classList.add('-translate-x-full'); overlay.classList.add('hidden'); }
+        }
+
+        function toggleAuthMode(mode) {
+            ['login-form', 'signup-form', 'forgot-form'].forEach(id => document.getElementById(id).classList.add('hidden'));
+            if(mode === 'signup') { document.getElementById('signup-form').classList.remove('hidden'); document.getElementById('auth-subtitle').innerText = "Create Account"; }
+            else if(mode === 'forgot') { document.getElementById('forgot-form').classList.remove('hidden'); document.getElementById('auth-subtitle').innerText = "Reset Password"; }
+            else { document.getElementById('login-form').classList.remove('hidden'); document.getElementById('auth-subtitle').innerText = "Login"; }
+        }
+
+        function handleSignup(e) {
+            e.preventDefault();
+            const user = document.getElementById('signup-username').value.trim().toLowerCase();
+            const pass = document.getElementById('signup-password').value;
+            const dob = document.getElementById('signup-dob').value;
+            const fav = document.getElementById('signup-fav').value.trim().toLowerCase();
+            const aud = document.querySelector('input[name="audience"]:checked').value;
+            
+            if(usersDb[user]) { showToast("Name already exists! Please log in.", "error"); return; }
+            
+            usersDb[user] = { password: pass, audience: aud, dob: dob, fav: fav };
+            localStorage.setItem('trackit_users', JSON.stringify(usersDb));
+            
+            e.target.reset();
+            loginUser(user);
+        }
+
+        function handleLogin(e) {
+            e.preventDefault();
+            const user = document.getElementById('login-username').value.trim().toLowerCase();
+            const pass = document.getElementById('login-password').value;
+            
+            if (!usersDb[user]) { showToast("User not found! Create an account.", "error"); return; }
+            if(usersDb[user].password === pass) { e.target.reset(); loginUser(user); } 
+            else { showToast("Invalid password!", "error"); document.getElementById('login-password').value = ''; }
+        }
+
+        function handleForgotPassword(e) {
+            e.preventDefault();
+            const user = document.getElementById('forgot-username').value.trim().toLowerCase();
+            const dob = document.getElementById('forgot-dob').value;
+            const fav = document.getElementById('forgot-fav').value.trim().toLowerCase();
+            const newPass = document.getElementById('forgot-new-password').value;
+            
+            if (!usersDb[user]) { showToast("User not found!", "error"); return; }
+            if (usersDb[user].dob === dob && usersDb[user].fav === fav) {
+                usersDb[user].password = newPass;
+                localStorage.setItem('trackit_users', JSON.stringify(usersDb));
+                showToast("Password reset! Please log in.");
+                e.target.reset(); toggleAuthMode('login');
+            } else { showToast("Security answers are incorrect!", "error"); }
+        }
+
+        function loginUser(username) {
+            currentUser = username;
+            document.getElementById('auth-screen').classList.add('hidden');
+            loadData();
+            
+            // Check if PIN exists
+            if (appData.pin) { document.getElementById('lock-screen').classList.remove('hidden'); document.getElementById('pin-input').value = ''; document.getElementById('pin-input').focus(); } 
+            else { unlockApp(); }
+        }
+
+        function unlockApp() {
+            document.getElementById('lock-screen').classList.add('hidden');
+            document.getElementById('app-content').classList.remove('hidden');
+            applyAudienceUI(); updateUI(); setInitialDates(); checkBadges();
+            showToast(`Welcome, ${currentUser}! 🎉`);
+            switchView('dashboard');
+        }
+
+        function logoutUser() {
+            currentUser = null; document.getElementById('app-content').classList.add('hidden');
+            document.getElementById('auth-screen').classList.remove('hidden'); toggleAuthMode('login');
+            if(gameLoopId) cancelAnimationFrame(gameLoopId);
+        }
+
+        function applyAudienceUI() {
+            const isKid = appData.audience === 'kid';
+            document.body.classList.remove('audience-kid', 'audience-adult');
+            document.body.classList.add(isKid ? 'audience-kid' : 'audience-adult');
+            
+            const titles = document.querySelectorAll('.app-brand-title');
+            titles.forEach(el => {
+                el.innerHTML = isKid ? 
+                    `<i class="fa-solid fa-piggy-bank text-pink-500 bg-pink-100 p-2 rounded-xl"></i> PiggyTrack <span class="bg-yellow-400 text-yellow-900 text-[10px] px-2 py-0.5 rounded-full uppercase ml-1">Kid</span>` : 
+                    `<i class="fa-solid fa-chart-pie text-primary-500 bg-primary-100 dark:bg-primary-900/30 p-2 rounded-xl"></i> TrackIt Pro <span class="bg-gray-800 text-white text-[10px] px-2 py-0.5 rounded-full uppercase ml-1">Adult</span>`;
+            });
+            
+            if(isKid && !appData.categories.includes('Toys/Games 🎮')) appData.categories = ['Food 🍔', 'Toys/Games 🎮', 'Shopping 🛍️', 'Fun 🎉', 'School 📚', 'Other 📦'];
+            if(!isKid && appData.categories.includes('Toys/Games 🎮')) appData.categories = ['Food', 'Transport', 'Utilities', 'Shopping', 'Entertainment', 'Healthcare', 'Other'];
+        }
+
+        function setupPin() {
+            const p = prompt("Enter a new 4-digit PIN (leave blank to remove):");
+            if (p === null) return;
+            if (p === "") { appData.pin = null; saveData(); showToast("PIN removed."); }
+            else if (/^\d{4}$/.test(p)) { appData.pin = p; saveData(); showToast("PIN saved!"); }
+            else { showToast("PIN must be exactly 4 digits.", "error"); }
+        }
+        function verifyPin() {
+            const val = document.getElementById('pin-input').value;
+            if(val === appData.pin) { unlockApp(); }
+            else { showToast("Incorrect PIN", "error"); document.getElementById('pin-input').value = ''; }
+        }
+        
+        function setTheme(t) { 
+            appData.theme = t; 
+            if(t==='dark') document.documentElement.classList.add('dark'); else document.documentElement.classList.remove('dark'); 
+            saveData(); 
+            if(expenseChartInstance) renderCharts(); // Redraw charts with dark mode colors
+        }
+        function changeCurrency(c) { appData.currency = c; saveData(); updateUI(); }
+
+        function loadData() {
+            const saved = localStorage.getItem(STORAGE_KEY_PREFIX + currentUser);
+            if(saved) { try { Object.assign(appData, JSON.parse(saved)); } catch (e) {} }
+            // Force reset audience if mismatch to DB
+            if(usersDb[currentUser]) appData.audience = usersDb[currentUser].audience;
+            
+            setTheme(appData.theme || 'light');
+            document.getElementById('currencySelect').value = appData.currency;
+            recalculateBalance(); processRecurring();
+        }
+        
+        function saveData() { if(currentUser) localStorage.setItem(STORAGE_KEY_PREFIX + currentUser, JSON.stringify(appData)); updateUI(); }
+
+        function recalculateBalance() {
+            appData.accounts.forEach(acc => acc.balance = 0);
+            let globalTotal = 0;
+            appData.transactions.forEach(t => {
+                const accFrom = appData.accounts.find(a => a.id === t.accountId);
+                
+                if (t.type === 'transfer') {
+                    const from = appData.accounts.find(a => a.id === t.fromId);
+                    const to = appData.accounts.find(a => a.id === t.toId);
+                    if (from) from.balance -= t.amount;
+                    if (to) to.balance += t.amount;
+                } else if (t.type === 'income' || t.type === 'borrowed') { 
+                    if(accFrom) accFrom.balance += t.amount; 
+                    globalTotal += t.amount; 
+                } else if (t.type === 'expense' || t.type === 'lent') { 
+                    if(accFrom) accFrom.balance -= t.amount; 
+                    globalTotal -= t.amount; 
+                }
+            });
+            appData.balance = globalTotal;
+            
+            let goalsNeeded = appData.goals.reduce((sum, g) => sum + (g.status!=='completed'?Math.max(0, g.target-(g.saved||0)):0), 0);
+            appData.safeBalance = Math.max(0, appData.balance - goalsNeeded);
+        }
+        
+        function processRecurring() {
+            // Simplified logic: Just checks if it's a new month since last login and prompts (In real app, would run cron job)
+            // Left out for brevity and safety of local storage bloat, but structure exists in appData.recurring
+        }
+
+        function updateUI() {
+            document.querySelectorAll('.currency-symbol').forEach(e => e.innerText = appData.currency);
+            document.getElementById('display-balance').innerText = appData.balance.toFixed(2);
+            document.getElementById('display-safe-balance').innerText = appData.safeBalance.toFixed(2);
+            
+            let exp=0, lent=0, borrowed=0, reimbursable=0;
+            appData.transactions.forEach(t => { 
+                if (t.type === 'expense') {
+                    exp+=t.amount;
+                    if(t.reimbursable && t.status !== 'settled') reimbursable += t.amount;
+                }
+                if (t.type==='lent' && t.status==='pending') lent+=t.amount; 
+                if (t.type==='borrowed' && t.status==='pending') borrowed+=t.amount; 
+            });
+            
+            document.getElementById('display-total-expense').innerText = exp.toFixed(2);
+            document.getElementById('display-total-lent').innerText = lent.toFixed(2);
+            document.getElementById('display-total-borrowed').innerText = borrowed.toFixed(2);
+            if(document.getElementById('display-reimbursable')) document.getElementById('display-reimbursable').innerText = reimbursable.toFixed(2);
+            
+            if(appData.audience === 'adult' && reimbursable > 0) document.getElementById('reimbursement-container').classList.remove('hidden');
+            else document.getElementById('reimbursement-container').classList.add('hidden');
+
+            const accHtml = appData.accounts.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+            ['expense-account','inc-account','lend-account','borrow-account','transfer-from','transfer-to','quick-account'].forEach(id => {if(document.getElementById(id)) document.getElementById(id).innerHTML = accHtml;});
+            const catHtml = appData.categories.map(c => `<option value="${c}">${c}</option>`).join('');
+            ['expense-category','quick-category', 'budget-cat'].forEach(id => {if(document.getElementById(id)) document.getElementById(id).innerHTML = catHtml;});
+
+            document.getElementById('accounts-widget').innerHTML = appData.accounts.map(a => `<div class="min-w-[140px] bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 p-4 rounded-2xl shadow-sm"><p class="text-xs font-bold text-gray-500 dark:text-gray-400">${a.name}</p><h4 class="font-extrabold text-lg text-gray-800 dark:text-white break-all">${appData.currency}${a.balance.toFixed(2)}</h4></div>`).join('');
+
+            // AI Insight
+            const now = new Date(); const d = now.getDate(); const md = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate();
+            const currMthExp = appData.transactions.filter(t=>t.type==='expense' && new Date(t.date).getMonth() === now.getMonth()).reduce((sum,t)=>sum+t.amount,0);
+            
+            if(appData.audience === 'adult') {
+                const avgDaily = d > 0 ? currMthExp / d : 0;
+                const projected = avgDaily * md;
+                document.getElementById('forecast-text').innerText = `Forecast: You'll spend ~${appData.currency}${projected.toFixed(0)} this month.`;
+                document.getElementById('forecast-text').classList.remove('hidden');
+                document.getElementById('insight-text').innerText = projected > appData.balance ? "⚠️ Caution: Projected spend exceeds current balance." : "You are on track financially.";
+            } else {
+                document.getElementById('forecast-text').classList.add('hidden');
+                document.getElementById('insight-text').innerText = "Keep feeding your piggy bank! 🐷";
+                const bt = document.getElementById('trophy-case');
+                if(bt) bt.innerHTML = appData.badges.length ? appData.badges.map(b => `<div class="bg-yellow-100 text-yellow-800 p-2 rounded-xl text-sm font-bold shadow-sm badge-pop">🏆 ${b}</div>`).join('') : '<p class="text-xs text-gray-400 dark:text-gray-500">Save money to earn badges!</p>';
+            }
+
+            renderHistoryList(); renderCharts(); renderBudgetsAndGoals();
+        }
+
+        function handleTransactionSubmit(e, type) {
+            e.preventDefault();
+            let rec = { id: Date.now().toString(), type: type, timestamp: Date.now() };
+            
+            if(type === 'expense') {
+                const rmb = document.getElementById('expense-reimbursable').checked;
+                rec = { ...rec, accountId: document.getElementById('expense-account').value, amount: parseFloat(document.getElementById('expense-amount').value), category: document.getElementById('expense-category').value, date: document.getElementById('expense-date').value, time: document.getElementById('expense-time').value, desc: document.getElementById('expense-desc').value, reimbursable: rmb, status: rmb ? 'pending' : 'completed' };
+            } else if (type === 'income') {
+                rec = { ...rec, accountId: document.getElementById('inc-account').value, amount: parseFloat(document.getElementById('inc-amount').value), desc: document.getElementById('inc-source').value, date: document.getElementById('inc-date').value, time: document.getElementById('inc-time').value };
+            } else if (type === 'lend') {
+                rec = { ...rec, accountId: document.getElementById('lend-account').value, amount: parseFloat(document.getElementById('lend-amount').value), desc: document.getElementById('lend-name').value, date: document.getElementById('lend-date').value, time: document.getElementById('lend-time').value, status: 'pending' };
+            } else if (type === 'borrowed') {
+                rec = { ...rec, accountId: document.getElementById('borrow-account').value, amount: parseFloat(document.getElementById('borrow-amount').value), desc: document.getElementById('borrow-name').value, date: document.getElementById('borrow-date').value, time: document.getElementById('borrow-time').value, status: 'pending' };
+            } else if (type === 'transfer') {
+                rec = { ...rec, fromId: document.getElementById('transfer-from').value, toId: document.getElementById('transfer-to').value, amount: parseFloat(document.getElementById('transfer-amount').value), date: new Date().toISOString().split('T')[0], time: new Date().toTimeString().slice(0,5), desc: 'Transfer' };
+            }
+            
+            appData.transactions.push(rec); recalculateBalance(); saveData(); e.target.reset(); 
+            showToast("Saved! 📝"); switchView('dashboard');
+        }
+
+        function handleQuickAddSubmit(e) {
+            e.preventDefault();
+            const rec = { id: Date.now().toString(), accountId: document.getElementById('quick-account').value, type: 'expense', amount: parseFloat(document.getElementById('quick-amount').value), category: document.getElementById('quick-category').value, desc: document.getElementById('quick-desc').value, date: new Date().toISOString().split('T')[0], time: new Date().toTimeString().slice(0,5), timestamp: Date.now(), status: 'completed' };
+            appData.transactions.push(rec); recalculateBalance(); saveData(); e.target.reset(); closeModal('quickAddModal'); showToast("Quick Log Done! ⚡");
+        }
+
+        function startVoiceRecognition() {
+            if (!('webkitSpeechRecognition' in window)) { showToast("Voice not supported on this browser.", "error"); return; }
+            const btn = document.getElementById('voice-btn');
+            btn.classList.add('pulse-mic', 'bg-red-500', 'text-white');
+            
+            const rec = new webkitSpeechRecognition();
+            rec.continuous = false; rec.interimResults = false;
+            
+            rec.onresult = (e) => {
+                const text = e.results[0][0].transcript.toLowerCase();
+                const matchAmount = text.match(/\d+/);
+                if(matchAmount) {
+                    document.getElementById('quick-amount').value = matchAmount[0];
+                    document.getElementById('quick-desc').value = text;
+                    showToast("Got it! Check the details.");
+                } else { showToast("Couldn't hear a number.", "error"); }
+            };
+            rec.onend = () => { btn.classList.remove('pulse-mic', 'bg-red-500', 'text-white'); btn.classList.add('bg-red-100', 'text-red-600', 'dark:bg-red-900/30', 'dark:text-red-400'); };
+            rec.start();
+        }
+
+        function getTimeEmoji(timeStr) {
+            if(!timeStr) return '';
+            const h = parseInt(timeStr.split(':')[0]);
+            if(h >= 5 && h < 12) return '🌅';
+            if(h >= 12 && h < 17) return '☀️';
+            if(h >= 17 && h < 21) return '🌇';
+            return '🌃';
+        }
+
+        function renderHistoryList() {
+            const el = document.getElementById('full-history-list'); if(!el) return;
+            const rEl = document.getElementById('recent-activity-list');
+            
+            const search = document.getElementById('search-history') ? document.getElementById('search-history').value.toLowerCase() : '';
+            const filter = document.getElementById('filter-type') ? document.getElementById('filter-type').value : 'all';
+            
+            let list = [...appData.transactions].sort((a,b)=>b.timestamp-a.timestamp);
+            
+            if(filter !== 'all') list = list.filter(t => t.type === filter);
+            if(search) list = list.filter(t => (t.desc && t.desc.toLowerCase().includes(search)) || (t.category && t.category.toLowerCase().includes(search)));
+
+            const html = list.map(t => {
+                let icon = t.type==='income'?'fa-arrow-down text-green-500': t.type==='expense'?'fa-utensils text-red-500': t.type==='lent'?'fa-handshake text-orange-500': t.type==='transfer'?'fa-exchange-alt text-blue-500':'fa-clock-rotate-left text-purple-500';
+                let label = t.type==='expense'?t.category: t.type==='transfer'?'Transfer': t.desc || 'Record';
+                let amtColor = (t.type==='income'||t.type==='borrowed') ? 'text-green-600 dark:text-green-400' : (t.type==='transfer'?'text-gray-600 dark:text-gray-400':'text-gray-900 dark:text-white');
+                let sub = t.desc ? `<span class="text-xs text-gray-500 block truncate max-w-[150px]">${t.desc}</span>` : '';
+                let bdg = t.reimbursable && t.status==='pending' ? '<span class="bg-blue-100 text-blue-700 text-[10px] px-1 rounded uppercase ml-2">Company</span>' : '';
+                let statusBtn = (t.type==='lent' && t.status==='pending') ? `<button onclick="markSettled('${t.id}')" class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded ml-2">Mark Paid</button>` : '';
+                let tEmoji = getTimeEmoji(t.time);
+
+                return `<div class="flex flex-col sm:flex-row sm:justify-between sm:items-center p-3 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl mb-2 shadow-sm gap-2">
+                    <div class="flex items-center gap-3">
+                        <div class="bg-gray-50 dark:bg-gray-700 p-2 rounded-lg shadow-sm w-10 h-10 flex items-center justify-center"><i class="fa-solid ${icon}"></i></div>
+                        <div><p class="font-bold text-sm text-gray-800 dark:text-gray-200">${label} ${bdg}</p>${sub}<p class="text-xs text-gray-500">${t.date} ${tEmoji}</p></div>
+                    </div>
+                    <div class="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto mt-2 sm:mt-0">
+                        <span class="font-extrabold ${amtColor}">${appData.currency}${t.amount.toFixed(2)}</span>
+                        <div class="flex gap-2">
+                            ${statusBtn}
+                            <button onclick="openEditModal('${t.id}')" class="text-blue-400 hover:text-blue-600"><i class="fa-solid fa-pen-to-square"></i></button>
+                            <button onclick="deleteTx('${t.id}')" class="text-red-400 hover:text-red-600"><i class="fa-solid fa-trash"></i></button>
+                        </div>
+                    </div>
+                </div>`;
+            }).join('');
+            
+            el.innerHTML = html || '<p class="text-center text-gray-400 py-10 font-bold">No records found.</p>';
+            if(rEl) rEl.innerHTML = list.slice(0, 5).map(t => `<div class="flex justify-between items-center py-2 border-b border-gray-100 dark:border-gray-700 last:border-0"><div class="flex gap-2 items-center"><i class="fa-solid ${t.type==='income'?'fa-arrow-down text-green-500': t.type==='expense'?'fa-utensils text-red-500':'fa-circle text-gray-400'} text-xs"></i> <div><p class="text-sm font-bold dark:text-gray-200 truncate w-32">${t.type==='expense'?t.category:t.desc||'Record'}</p><p class="text-[10px] text-gray-400">${t.date}</p></div></div><span class="font-bold text-sm dark:text-white">${appData.currency}${t.amount.toFixed(0)}</span></div>`).join('') || '<p class="text-xs text-gray-400">No recent activity.</p>';
+        }
+
+        function deleteTx(id) {
+            if(confirm("Are you sure you want to delete this record permanently?")) {
+                appData.transactions = appData.transactions.filter(t=>t.id!==id);
+                recalculateBalance(); saveData(); showToast("Deleted successfully.");
+            }
+        }
+        
+        function markSettled(id) {
+            let tx = appData.transactions.find(t=>t.id===id);
+            if(tx) { tx.status = 'settled'; recalculateBalance(); saveData(); showToast("Marked as paid! 💰"); }
+        }
+
+        function openEditModal(id) {
+            const tx = appData.transactions.find(t => t.id === id); if(!tx) return;
+            editCurrentId = id;
+            document.getElementById('edit-id').value = id;
+            document.getElementById('edit-type').value = tx.type;
+            document.getElementById('edit-date').value = tx.date;
+            document.getElementById('edit-time').value = tx.time;
+            
+            toggleEditFields(); // generate fields
+            
+            setTimeout(() => { // Populate fields after generation
+                if(tx.type === 'transfer') {
+                    document.getElementById('edit-from').value = tx.fromId; document.getElementById('edit-to').value = tx.toId; document.getElementById('edit-amt').value = tx.amount;
+                } else {
+                    document.getElementById('edit-acc').value = tx.accountId; document.getElementById('edit-amt').value = tx.amount;
+                    if(document.getElementById('edit-desc')) document.getElementById('edit-desc').value = tx.desc || '';
+                    if(document.getElementById('edit-cat') && tx.category) document.getElementById('edit-cat').value = tx.category;
+                }
+            }, 50);
+            document.getElementById('editTxModal').classList.remove('hidden');
+        }
+
+        function toggleEditFields() {
+            const t = document.getElementById('edit-type').value;
+            const container = document.getElementById('edit-dynamic-fields');
+            const accOpts = appData.accounts.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+            const catOpts = appData.categories.map(c => `<option value="${c}">${c}</option>`).join('');
+            
+            let html = '';
+            if (t === 'transfer') {
+                html = `<div class="grid grid-cols-2 gap-2"><div><label class="text-xs font-bold text-gray-500">From</label><select id="edit-from" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">${accOpts}</select></div><div><label class="text-xs font-bold text-gray-500">To</label><select id="edit-to" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">${accOpts}</select></div></div><label class="text-xs font-bold text-gray-500 block mt-2">Amount</label><input type="number" step="0.01" id="edit-amt" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">`;
+            } else {
+                let extra = t === 'expense' ? `<label class="text-xs font-bold text-gray-500 block mt-2">Category</label><select id="edit-cat" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">${catOpts}</select>` : '';
+                html = `<div class="grid grid-cols-2 gap-2"><div><label class="text-xs font-bold text-gray-500">Account</label><select id="edit-acc" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">${accOpts}</select></div><div><label class="text-xs font-bold text-gray-500">Amount</label><input type="number" step="0.01" id="edit-amt" required class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white"></div></div>${extra}<label class="text-xs font-bold text-gray-500 block mt-2">Note / Name</label><input type="text" id="edit-desc" class="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:text-white">`;
+            }
+            container.innerHTML = html;
+        }
+
+        function saveEditedTx(e) {
+            e.preventDefault();
+            let txIndex = appData.transactions.findIndex(t => t.id === editCurrentId);
+            if(txIndex === -1) return;
+            
+            let oldTx = appData.transactions[txIndex];
+            let newType = document.getElementById('edit-type').value;
+            
+            let updatedTx = { id: oldTx.id, type: newType, timestamp: oldTx.timestamp, date: document.getElementById('edit-date').value, time: document.getElementById('edit-time').value, status: oldTx.status || 'completed' };
+            
+            if(newType === 'transfer') {
+                updatedTx.fromId = document.getElementById('edit-from').value; updatedTx.toId = document.getElementById('edit-to').value; updatedTx.amount = parseFloat(document.getElementById('edit-amt').value); updatedTx.desc = 'Transfer';
+            } else {
+                updatedTx.accountId = document.getElementById('edit-acc').value; updatedTx.amount = parseFloat(document.getElementById('edit-amt').value); updatedTx.desc = document.getElementById('edit-desc').value;
+                if(newType === 'expense') updatedTx.category = document.getElementById('edit-cat').value;
+            }
+            
+            appData.transactions[txIndex] = updatedTx;
+            recalculateBalance(); saveData(); closeModal('editTxModal'); showToast("Record Updated!");
+        }
+
+        function exportCSV() {
+            let csv = "Date,Time,Type,Category,Description,Amount,Currency\n";
+            appData.transactions.forEach(t => {
+                let cat = t.category || ''; let desc = t.desc || ''; let amt = t.amount.toFixed(2);
+                csv += `${t.date},${t.time},${t.type},"${cat}","${desc}",${amt},${appData.currency}\n`;
+            });
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = `transactions_${currentUser}.csv`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        }
+
+        function changeMonth(dir) { currentCalendarDate.setMonth(currentCalendarDate.getMonth() + dir); renderCalendar(); }
+        
+        function renderCalendar() {
+            const grid = document.getElementById('calendar-grid'); if(!grid) return;
+            const y = currentCalendarDate.getFullYear(); const m = currentCalendarDate.getMonth();
+            document.getElementById('calendar-month-year').innerText = new Date(y, m).toLocaleString('default', { month: 'long', year: 'numeric' });
+            
+            const firstDay = new Date(y, m, 1).getDay(); const daysInMonth = new Date(y, m + 1, 0).getDate();
+            grid.innerHTML = '';
+            
+            for(let i=0; i<firstDay; i++) grid.innerHTML += `<div></div>`;
+            
+            for(let d=1; d<=daysInMonth; d++) {
+                const dateStr = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+                const txs = appData.transactions.filter(t => t.date === dateStr);
+                let exp = 0, inc = 0;
+                txs.forEach(t => { if(t.type==='expense') exp+=t.amount; if(t.type==='income') inc+=t.amount; });
+                
+                let html = `<div class="calendar-day bg-gray-50 dark:bg-gray-700" onclick="alert('Day: ${d}\\nSpent: ${exp}\\nGot: ${inc}')"><span class="text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">${d}</span>`;
+                if(inc > 0) html += `<div class="h-1.5 w-full bg-green-400 rounded-full mb-1"></div>`;
+                if(exp > 0) html += `<div class="h-1.5 w-full bg-red-400 rounded-full"></div>`;
+                html += `</div>`;
+                grid.innerHTML += html;
+            }
+        }
+
+        function renderBudgetsAndGoals() {
+            const bl = document.getElementById('budgets-list'); const gl = document.getElementById('goals-list');
+            if(!bl || !gl) return;
+            
+            // Budgets
+            let bHtml = '';
+            const now = new Date();
+            const currMthExps = appData.transactions.filter(t=>t.type==='expense' && new Date(t.date).getMonth() === now.getMonth());
+            
+            for (const [cat, limit] of Object.entries(appData.budgets)) {
+                let spent = currMthExps.filter(t=>t.category===cat).reduce((s,t)=>s+t.amount,0);
+                let pct = Math.min(100, (spent/limit)*100);
+                let color = pct > 90 ? 'bg-red-500' : pct > 75 ? 'bg-yellow-500' : 'bg-green-500';
+                bHtml += `<div><div class="flex justify-between text-sm font-bold mb-1 dark:text-white"><span>${cat}</span><span>${appData.currency}${spent.toFixed(0)} / ${limit}</span></div><div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2.5"><div class="${color} h-2.5 rounded-full" style="width: ${pct}%"></div></div></div>`;
+            }
+            bl.innerHTML = bHtml || '<p class="text-sm text-gray-400">No budgets set.</p>';
+            
+            // Goals
+            let gHtml = '';
+            appData.goals.forEach((g, idx) => {
+                let pct = Math.min(100, ((g.saved||0)/g.target)*100);
+                gHtml += `<div class="border border-gray-100 dark:border-gray-700 p-3 rounded-xl"><div class="flex justify-between text-sm font-bold mb-1 dark:text-white"><span>${g.name}</span><span>${appData.currency}${g.saved||0} / ${g.target}</span></div><div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mb-2"><div class="bg-yellow-400 h-2 rounded-full" style="width: ${pct}%"></div></div><button onclick="addToGoal('${g.id}')" class="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded font-bold">Add Funds</button></div>`;
+            });
+            gl.innerHTML = gHtml || '<p class="text-sm text-gray-400">No wishes set.</p>';
+        }
+
+        function openBudgetModal() { document.getElementById('budgetModal').classList.remove('hidden'); }
+        function saveBudget(e) { e.preventDefault(); appData.budgets[document.getElementById('budget-cat').value] = parseFloat(document.getElementById('budget-amt').value); saveData(); closeModal('budgetModal'); showToast("Budget set!"); }
+        
+        function openGoalModal() { document.getElementById('goalModal').classList.remove('hidden'); }
+        function saveGoal(e) { e.preventDefault(); appData.goals.push({id: Date.now().toString(), name: document.getElementById('goal-name').value, target: parseFloat(document.getElementById('goal-target').value), saved: 0}); saveData(); closeModal('goalModal'); showToast("Goal added!"); }
+        
+        function addToGoal(id) {
+            let amt = prompt("Amount to add to this goal:");
+            if(amt && !isNaN(amt)) {
+                let g = appData.goals.find(x=>x.id===id);
+                if(g) { g.saved = (g.saved||0) + parseFloat(amt); saveData(); showToast("Funds added!"); }
+            }
+        }
+
+        function renderCharts() {
+            const isDark = document.documentElement.classList.contains('dark');
+            const textColor = isDark ? '#d1d5db' : '#374151';
+            
+            // Expense Doughnut
+            const ctxE = document.getElementById('expenseChart');
+            if(ctxE) {
+                const exps = appData.transactions.filter(t=>t.type==='expense');
+                if(exps.length===0) { document.getElementById('noChartDataMsg').classList.remove('hidden'); if(expenseChartInstance) expenseChartInstance.destroy(); }
+                else {
+                    document.getElementById('noChartDataMsg').classList.add('hidden');
+                    const totals = {}; exps.forEach(t=>totals[t.category]=(totals[t.category]||0)+t.amount);
+                    if(expenseChartInstance) expenseChartInstance.destroy();
+                    expenseChartInstance = new Chart(ctxE.getContext('2d'), { type: 'doughnut', data: { labels: Object.keys(totals), datasets: [{data: Object.values(totals), backgroundColor: ['#ef4444','#f97316','#f59e0b','#84cc16','#0ea5e9','#8b5cf6'], borderWidth:0}] }, options:{cutout:'70%', plugins:{legend:{position:'right', labels: {color: textColor}}}} });
+                }
+            }
+            
+            // Trend Line Chart (Last 6 Months)
+            const ctxT = document.getElementById('trendChart');
+            if(ctxT) {
+                const mths = []; const incData = []; const expData = [];
+                const now = new Date();
+                for(let i=5; i>=0; i--) {
+                    let d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+                    mths.push(d.toLocaleString('default', {month:'short'}));
+                    
+                    let mInc=0, mExp=0;
+                    appData.transactions.forEach(t => {
+                        let td = new Date(t.date);
+                        if(td.getMonth() === d.getMonth() && td.getFullYear() === d.getFullYear()) {
+                            if(t.type==='income') mInc+=t.amount;
+                            if(t.type==='expense') mExp+=t.amount;
+                        }
+                    });
+                    incData.push(mInc); expData.push(mExp);
+                }
+                if(trendChartInstance) trendChartInstance.destroy();
+                trendChartInstance = new Chart(ctxT.getContext('2d'), {
+                    type: 'line', data: { labels: mths, datasets: [{label:'Income', data:incData, borderColor:'#22c55e', tension:0.4}, {label:'Expense', data:expData, borderColor:'#ef4444', tension:0.4}] },
+                    options: { responsive:true, maintainAspectRatio:false, scales: {y:{ticks:{color:textColor}}, x:{ticks:{color:textColor}}}, plugins:{legend:{labels:{color:textColor}}} }
+                });
+            }
+        }
+
+        function openManageAccountsModal() { 
+            document.getElementById('manageAccountsModal').classList.remove('hidden');
+            document.getElementById('manage-accounts-list').innerHTML = appData.accounts.map(a => `<div class="flex justify-between p-2 bg-gray-50 dark:bg-gray-700 rounded-lg"><span class="font-bold dark:text-white">${a.name}</span>${a.id!=='acc_cash'?`<button onclick="deleteAccount('${a.id}')" class="text-red-500"><i class="fa-solid fa-trash"></i></button>`:''}</div>`).join('');
+        }
+        function addAccount(e) { e.preventDefault(); const n = document.getElementById('new-account-name').value; appData.accounts.push({id: 'acc_'+Date.now(), name: n, type: 'bank', balance:0}); saveData(); e.target.reset(); openManageAccountsModal(); }
+        function deleteAccount(id) { appData.accounts = appData.accounts.filter(a=>a.id!==id); saveData(); openManageAccountsModal(); }
+        
+        function openManageCategories() {
+            document.getElementById('manageCategoriesModal').classList.remove('hidden');
+            document.getElementById('manage-categories-list').innerHTML = appData.categories.map(c => `<div class="flex items-center gap-2 p-2 bg-gray-100 dark:bg-gray-700 rounded-full px-4"><span class="font-bold text-sm dark:text-white">${c}</span> <button onclick="deleteCat('${c}')" class="text-red-400 hover:text-red-600"><i class="fa-solid fa-times"></i></button></div>`).join('');
+        }
+        function addCategory(e) { e.preventDefault(); appData.categories.push(document.getElementById('new-category-name').value); saveData(); e.target.reset(); openManageCategories(); }
+        function deleteCat(c) { appData.categories = appData.categories.filter(x=>x!==c); saveData(); openManageCategories(); }
+
+        function switchView(id) {
+            document.querySelectorAll('.view-section').forEach(el=>el.classList.add('hidden'));
+            document.getElementById(`view-${id}`).classList.remove('hidden');
+            toggleSidebar(false);
+            if(id === 'calendar') renderCalendar();
+            if(id === 'trends') setTimeout(renderCharts, 100);
+            if(id === 'games') startGame(); else gameActive = false;
+        }
+        
+        function switchAddTab(t) {
+            ['expense','income','lend','borrow','transfer'].forEach(x=>{document.getElementById(`form-${x}`).classList.add('hidden'); document.getElementById(`tab-${x}`).classList.remove('tab-active');});
+            document.getElementById(`form-${t}`).classList.remove('hidden'); document.getElementById(`tab-${t}`).classList.add('tab-active');
+        }
+
+        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+        
+        function showToast(msg, type='success') {
+            const t = document.getElementById('toast'); 
+            document.getElementById('toast-message').innerText = msg;
+            const icon = document.getElementById('toast-icon');
+            icon.className = type === 'error' ? 'fa-solid fa-circle-exclamation text-red-500 text-xl' : 'fa-solid fa-check-circle text-green-400 text-xl';
+            t.classList.remove('translate-y-24', 'opacity-0'); 
+            setTimeout(()=>t.classList.add('translate-y-24', 'opacity-0'), 3000);
+        }
+        
+        function setInitialDates() { const d = new Date().toISOString().split('T')[0], t = new Date().toTimeString().slice(0,5); ['expense','inc','lend','borrow'].forEach(p=>{if(document.getElementById(p+'-date'))document.getElementById(p+'-date').value=d; if(document.getElementById(p+'-time'))document.getElementById(p+'-time').value=t;}); }
+        
+        function checkBadges() {
+            if(appData.audience !== 'kid') return;
+            const b = appData.badges || []; let updated = false;
+            if(!b.includes('First Save 🌟') && appData.transactions.some(t=>t.type==='income')) { b.push('First Save 🌟'); showToast("Unlocked Badge: First Save! 🌟"); updated = true; }
+            if(!b.includes('Saver Pro 🏆') && appData.balance >= 1000) { b.push('Saver Pro 🏆'); showToast("Unlocked Badge: Saver Pro! 🏆"); updated = true; }
+            if(updated) { appData.badges = b; saveData(); }
+        }
+
+        // --- MINI GAME: CATCH THE COINS ---
+        let gameCanvas, gameCtx, gameLoopId, gameActive = false;
+        let pig = {x: 125, y: 320, w: 50, h: 50, speed: 6};
+        let fallingCoins = [], gameScore = 0, missed = 0, hiScore = localStorage.getItem('piggy_hiscore') || 0;
+        
+        function initGameInput() {
+            document.addEventListener('keydown', (e) => {
+                if(!gameActive) return;
+                if(e.key==='ArrowLeft') pig.x -= pig.speed * 3;
+                if(e.key==='ArrowRight') pig.x += pig.speed * 3;
+                pig.x = Math.max(0, Math.min(300 - pig.w, pig.x));
+            });
+            ['btn-left','btn-right'].forEach(id => {
+                const btn = document.getElementById(id);
+                if(btn) btn.addEventListener('touchstart', (e)=>{ e.preventDefault(); if(id==='btn-left') pig.x-=20; else pig.x+=20; pig.x = Math.max(0, Math.min(300 - pig.w, pig.x));});
+            });
+        }
+
+        function startGame() {
+            if(!gameCanvas) { gameCanvas = document.getElementById('coinGame'); gameCtx = gameCanvas.getContext('2d'); initGameInput(); }
+            document.getElementById('game-overlay').classList.add('hidden');
+            document.getElementById('game-over-overlay').classList.add('hidden');
+            document.getElementById('game-highscore').innerText = hiScore;
+            pig.x = 125; fallingCoins = []; gameScore = 0; missed = 0; gameActive = true;
+            if(gameLoopId) cancelAnimationFrame(gameLoopId);
+            gameLoop();
+        }
+
+        function gameLoop() {
+            if(!gameActive) return;
+            gameCtx.clearRect(0,0, 300, 400);
+            
+            gameCtx.fillStyle = '#f472b6'; gameCtx.beginPath();
+            gameCtx.roundRect(pig.x, pig.y, pig.w, pig.h, 10); gameCtx.fill();
+            gameCtx.fillStyle = 'black'; gameCtx.fillRect(pig.x+10, pig.y+10, 5,5); gameCtx.fillRect(pig.x+35, pig.y+10, 5,5); 
+            
+            if(Math.random() < 0.03) fallingCoins.push({x: Math.random()*(300-20), y: -20, size: 20});
+            
+            for(let i=fallingCoins.length-1; i>=0; i--) {
+                let c = fallingCoins[i]; c.y += 3 + (gameScore * 0.1);
+                gameCtx.fillStyle = '#fbbf24'; gameCtx.beginPath(); gameCtx.arc(c.x+10, c.y+10, 10, 0, Math.PI*2); gameCtx.fill();
+                gameCtx.strokeStyle = '#d97706'; gameCtx.lineWidth=2; gameCtx.stroke();
+                
+                if(c.y + 20 > pig.y && c.y < pig.y + pig.h && c.x + 20 > pig.x && c.x < pig.x + pig.w) { gameScore++; fallingCoins.splice(i, 1); } 
+                else if(c.y > 400) { missed++; fallingCoins.splice(i, 1); }
+            }
+            
+            gameCtx.fillStyle = document.documentElement.classList.contains('dark') ? 'white' : 'black'; 
+            gameCtx.font = "bold 16px Arial"; gameCtx.fillText(`Score: ${gameScore}`, 10, 20);
+            
+            if(missed >= 3) {
+                gameActive = false; document.getElementById('game-over-overlay').classList.remove('hidden');
+                document.getElementById('game-final-score').innerText = gameScore;
+                if(gameScore > hiScore) { hiScore = gameScore; localStorage.setItem('piggy_hiscore', hiScore); }
+            } else { gameLoopId = requestAnimationFrame(gameLoop); }
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
